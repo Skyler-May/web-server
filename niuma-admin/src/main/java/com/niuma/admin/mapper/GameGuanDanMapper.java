@@ -1,9 +1,12 @@
 package com.niuma.admin.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.niuma.admin.dto.RoomItemDTO;
 import com.niuma.admin.entity.GameGuanDan;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
+
+import java.util.List;
 
 @Repository
 public interface GameGuanDanMapper extends BaseMapper<GameGuanDan> {
@@ -27,4 +30,7 @@ public interface GameGuanDanMapper extends BaseMapper<GameGuanDan> {
      * @return 房间编号
      */
     String getNumber(@Param("venueId") String venueId);
+
+    /** 公开房间列表（H5 大厅房间列表） */
+    List<RoomItemDTO> getPublicRooms();
 }

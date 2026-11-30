@@ -403,6 +403,10 @@ public class GameServiceImpl implements IGameService {
         GameLackey lackey = null;
         GameNiu100 niu100 = null;
         GameGuanDan guanDan = null;
+        com.niuma.admin.entity.GameLandlord landlord = null;
+        com.niuma.admin.entity.GamePaoDeKuai paoDeKuai = null;
+        com.niuma.admin.entity.GameNiuNiu niuNiu = null;
+        com.niuma.admin.entity.GameZhejiangMahjong zhejiangMahjong = null;
         if (gameType.equals(NiuMaConstants.GAME_TYPE_MAHJONG))
             mahjong = checkCreateMahjong(playerId, json);
         else if (gameType.equals(NiuMaConstants.GAME_TYPE_BI_JI))
@@ -413,6 +417,14 @@ public class GameServiceImpl implements IGameService {
             niu100 = checkCreateNiu100(playerId, json);
         else if (gameType.equals(NiuMaConstants.GAME_TYPE_GUAN_DAN))
             guanDan = checkCreateGuanDan(playerId, json);
+        else if (gameType.equals(NiuMaConstants.GAME_TYPE_LANDLORD))
+            landlord = checkCreateLandlord(playerId, json);
+        else if (gameType.equals(NiuMaConstants.GAME_TYPE_PAO_DE_KUAI))
+            paoDeKuai = checkCreatePaoDeKuai(playerId, json);
+        else if (gameType.equals(NiuMaConstants.GAME_TYPE_NIU_NIU))
+            niuNiu = checkCreateNiuNiu(playerId, json);
+        else if (gameType.equals(NiuMaConstants.GAME_TYPE_ZHEJIANG_MAHJONG))
+            zhejiangMahjong = checkCreateZhejiangMahjong(playerId, json);
         String venueId = null;
         try {
             venueId = generateVenueId();
@@ -435,6 +447,14 @@ public class GameServiceImpl implements IGameService {
                 createNiu100(niu100, venueId);
             else if (gameType.equals(NiuMaConstants.GAME_TYPE_GUAN_DAN))
                 createGuanDan(guanDan, venueId);
+            else if (gameType.equals(NiuMaConstants.GAME_TYPE_LANDLORD))
+                createLandlord(landlord, venueId);
+            else if (gameType.equals(NiuMaConstants.GAME_TYPE_PAO_DE_KUAI))
+                createPaoDeKuai(paoDeKuai, venueId);
+            else if (gameType.equals(NiuMaConstants.GAME_TYPE_NIU_NIU))
+                createNiuNiu(niuNiu, venueId);
+            else if (gameType.equals(NiuMaConstants.GAME_TYPE_ZHEJIANG_MAHJONG))
+                createZhejiangMahjong(zhejiangMahjong, venueId);
         } catch (Exception ex) {
             if (StringUtils.isNotEmpty(venueId)) {
                 LambdaQueryWrapper<Venue> query = Wrappers.lambdaQuery();
@@ -449,8 +469,134 @@ public class GameServiceImpl implements IGameService {
         return venueId;
     }
 
-    private void createDumbGame(String venueId) {
-        GameDumb game = new GameDumb();
+    private static class LandlordNumberTester implements CommonUtils.DuplicateTester {
+        private final GameLandlordMapper mapper;
+
+        public LandlordNumberTester(GameLandlordMapper mapper) {
+            this.mapper = mapper;
+        }
+
+        @Override
+        public boolean testDuplicate(String code) {
+            return CommonUtils.predicate(this.mapper.hasNumber(code));
+        }
+    }
+
+    private static class PaoDeKuaiNumberTester implements CommonUtils.DuplicateTester {
+        private final GamePaoDeKuaiMapper mapper;
+
+        public PaoDeKuaiNumberTester(GamePaoDeKuaiMapper mapper) {
+            this.mapper = mapper;
+        }
+
+        @Override
+        public boolean testDuplicate(String code) {
+            return CommonUtils.predicate(this.mapper.hasNumber(code));
+        }
+    }
+
+    private static class NiuNiuNumberTester implements CommonUtils.DuplicateTester {
+        private final GameNiuNiuMapper mapper;
+
+        public NiuNiuNumberTester(GameNiuNiuMapper mapper) {
+            this.mapper = mapper;
+        }
+
+        @Override
+        public boolean testDuplicate(String code) {
+            return CommonUtils.predicate(this.mapper.hasNumber(code));
+        }
+    }
+
+    private static class ZhejiangMahjongNumberTester implements CommonUtils.DuplicateTester {
+        private final GameZhejiangMahjongMapper mapper;
+
+        public ZhejiangMahjongNumberTester(GameZhejiangMahjongMapper mapper) {
+            this.mapper = mapper;
+        }
+
+        @Override
+        public boolean testDuplicate(String code) {
+            return CommonUtils.predicate(this.mapper.hasNumber(code));
+        }
+    }
+
+    // ==================================================================
+    // H5 客户端直接支持的 4 款（斗地主 / 跑得快 / 牛牛 / 浙江麻将）
+    //
+    // 此前 createGame 只覆盖 dumb/麻将/百人牛牛/比鸡/逮狗腿/掼蛋，
+    // 这 4 款既不在白名单里、也没有建表逻辑：即使放行也只写入 venue 行，
+    // 房间号不落库 → /api/h5/rooms 永远查不到房间，H5 无法进房。
+    // 这里补齐「校验 + 生成房间号 + 写入对应房间表」。
+    // base64 参数可省略，缺省底注为 1。
+    // ==================================================================
+
+    private int parsePositiveIntOr(String json, String key, int defaultValue, int max) {
+        int value = defaultValue;
+        if (StringUtils.isNotEmpty(json)) {
+            JSONObject obj = JSONObject.parseObject(json);
+            if (obj != null && obj.getInteger(key) != null)
+                value = obj.getInteger(key);
+        }
+        if (value < 1 || value > max)
+            throw new BadRequestException(ResultCodeEnum.BAD_REQUEST.getCode(),
+                    "Value of parameter \"" + key + "\" error");
+        return value;
+    }
+
+    private com.niuma.admin.entity.GameLandlord checkCreateLandlord(String playerId, String json) {
+        int diZhu = parsePositiveIntOr(json, "diZhu", 1, 1000);
+        com.niuma.admin.entity.GameLandlord entity = new com.niuma.admin.entity.GameLandlord();
+        entity.setNumber(this.generateNumber(new LandlordNumberTester(this.landlordMapper)));
+        entity.setDiZhu(diZhu);
+        return entity;
+    }
+
+    private void createLandlord(com.niuma.admin.entity.GameLandlord entity, String venueId) {
+        entity.setVenueId(venueId);
+        this.landlordMapper.insert(entity);
+    }
+
+    private com.niuma.admin.entity.GamePaoDeKuai checkCreatePaoDeKuai(String playerId, String json) {
+        int diZhu = parsePositiveIntOr(json, "diZhu", 1, 1000);
+        com.niuma.admin.entity.GamePaoDeKuai entity = new com.niuma.admin.entity.GamePaoDeKuai();
+        entity.setNumber(this.generateNumber(new PaoDeKuaiNumberTester(this.paoDeKuaiMapper)));
+        entity.setDiZhu(diZhu);
+        return entity;
+    }
+
+    private void createPaoDeKuai(com.niuma.admin.entity.GamePaoDeKuai entity, String venueId) {
+        entity.setVenueId(venueId);
+        this.paoDeKuaiMapper.insert(entity);
+    }
+
+    private com.niuma.admin.entity.GameNiuNiu checkCreateNiuNiu(String playerId, String json) {
+        int diZhu = parsePositiveIntOr(json, "diZhu", 1, 1000);
+        com.niuma.admin.entity.GameNiuNiu entity = new com.niuma.admin.entity.GameNiuNiu();
+        entity.setNumber(this.generateNumber(new NiuNiuNumberTester(this.niuNiuMapper)));
+        entity.setDiZhu(diZhu);
+        return entity;
+    }
+
+    private void createNiuNiu(com.niuma.admin.entity.GameNiuNiu entity, String venueId) {
+        entity.setVenueId(venueId);
+        this.niuNiuMapper.insert(entity);
+    }
+
+    private com.niuma.admin.entity.GameZhejiangMahjong checkCreateZhejiangMahjong(String playerId, String json) {
+        int baseScore = parsePositiveIntOr(json, "baseScore", 1, 1000);
+        com.niuma.admin.entity.GameZhejiangMahjong entity = new com.niuma.admin.entity.GameZhejiangMahjong();
+        entity.setNumber(this.generateNumber(new ZhejiangMahjongNumberTester(this.zhejiangMahjongMapper)));
+        entity.setBaseScore(baseScore);
+        return entity;
+    }
+
+    private void createZhejiangMahjong(com.niuma.admin.entity.GameZhejiangMahjong entity, String venueId) {
+        entity.setVenueId(venueId);
+        this.zhejiangMahjongMapper.insert(entity);
+    }
+
+    private void createDumbGame(String venueId) {        GameDumb game = new GameDumb();
         game.setVenueId(venueId);
         game.setName("DumbGame");
         game.setMaxPlayers(3);
@@ -698,7 +844,12 @@ public class GameServiceImpl implements IGameService {
                     gameType.equals(NiuMaConstants.GAME_TYPE_NIU_NIU_100) ||
                     gameType.equals(NiuMaConstants.GAME_TYPE_BI_JI) ||
                     gameType.equals(NiuMaConstants.GAME_TYPE_LACKEY) ||
-                    gameType.equals(NiuMaConstants.GAME_TYPE_GUAN_DAN)))
+                    gameType.equals(NiuMaConstants.GAME_TYPE_GUAN_DAN) ||
+                    // H5 客户端直接支持的 4 款：此前漏在白名单外，导致这 4 款无法建房
+                    gameType.equals(NiuMaConstants.GAME_TYPE_LANDLORD) ||
+                    gameType.equals(NiuMaConstants.GAME_TYPE_PAO_DE_KUAI) ||
+                    gameType.equals(NiuMaConstants.GAME_TYPE_NIU_NIU) ||
+                    gameType.equals(NiuMaConstants.GAME_TYPE_ZHEJIANG_MAHJONG)))
                 throw new ForbiddenException(NiuMaCodeEnum.GAME_TYPE_ERROR.getCode(), "Unsupported game type");
             LoginPlayer player = PlayerSecurityUtils.getLoginPlayer();
             String playerId = null;

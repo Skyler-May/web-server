@@ -6,7 +6,12 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.niuma.admin.dto.PlayerBaseDTO;
 import com.niuma.admin.dto.RoomItemDTO;
 import com.niuma.admin.entity.Player;
+import com.niuma.admin.mapper.GameBiJiMapper;
+import com.niuma.admin.mapper.GameGuanDanMapper;
+import com.niuma.admin.mapper.GameLackeyMapper;
 import com.niuma.admin.mapper.GameLandlordMapper;
+import com.niuma.admin.mapper.GameMahjongMapper;
+import com.niuma.admin.mapper.GameNiu100Mapper;
 import com.niuma.admin.mapper.GameNiuNiuMapper;
 import com.niuma.admin.mapper.GamePaoDeKuaiMapper;
 import com.niuma.admin.mapper.GameZhejiangMahjongMapper;
@@ -97,6 +102,21 @@ public class H5LaunchController {
     @Autowired
     private GameZhejiangMahjongMapper zhejiangMahjongMapper;
 
+    @Autowired
+    private GameMahjongMapper mahjongMapper;
+
+    @Autowired
+    private GameNiu100Mapper niu100Mapper;
+
+    @Autowired
+    private GameBiJiMapper biJiMapper;
+
+    @Autowired
+    private GameLackeyMapper lackeyMapper;
+
+    @Autowired
+    private GameGuanDanMapper guanDanMapper;
+
     private final RestTemplate restTemplate = new RestTemplate();
 
     @PostMapping("/launch")
@@ -144,7 +164,15 @@ public class H5LaunchController {
                 return fail("生成 token 失败");
 
             // 3) 消息密钥（客户端签名用）
-            String secret = stringRedisTemplate.opsForValue().get("player_message_secret:" + vendorPlayerId);
+            // 密钥由登录后的「进入游戏」流程生成；商户登录路径此前不写，
+            // 导致 H5 拿到空密钥、无法对 WebSocket 消息做 md5 签名。
+            String secretKey = "player_message_secret:" + vendorPlayerId;
+            String secret = stringRedisTemplate.opsForValue().get(secretKey);
+            if (StringUtils.isEmpty(secret)) {
+                secret = com.niuma.common.utils.CommonUtils.generatePassword(6);
+                stringRedisTemplate.opsForValue().set(secretKey, secret);
+                log.info("H5 launch 补生成消息密钥: vendorPlayerId={}", vendorPlayerId);
+            }
 
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("vendorPlayerId", vendorPlayerId);
@@ -168,6 +196,65 @@ public class H5LaunchController {
      *
      * 出参：{ code, msg, data: { items: [ { venueId, number, gameType, ownerId, ownerName, playerCount, maxPlayerNums } ] } }
      */
+    /**
+     * 免登录换会话
+     *
+     * 平台下发启动地址时会带上 mode=merchant&userData=...，
+     * userData = AES(JSON{username, password, token})（与 Unity 客户端的免登录机制一致）。
+     * H5 无法自己解密（密钥在服务端），所以由这里解密后直接下发 token 与消息密钥，
+     * 让 H5 打开即进入大厅，不需要再输入账号密码或房号。
+     */
+    @PostMapping("/session")
+    public Map<String, Object> session(@RequestBody(required = false) JSONObject req) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        try {
+            String userData = req == null ? null : req.getString("userData");
+            if (StringUtils.isEmpty(userData))
+                return fail("userData 必填");
+
+            String plain = com.niuma.common.utils.AesUtil.decrypt(userData);
+            if (StringUtils.isEmpty(plain))
+                return fail("userData 解密失败");
+
+            JSONObject ud = JSON.parseObject(plain);
+            String username = ud.getString("username");
+            String token = ud.getString("token");
+            if (StringUtils.isEmpty(username))
+                return fail("userData 缺少 username");
+
+            Player player = playerMapper.selectOne(
+                    new QueryWrapper<Player>().eq("name", username).last("limit 1"));
+            if (player == null)
+                return fail("厂商玩家不存在: " + username);
+
+            if (StringUtils.isEmpty(token))
+                return fail("userData 缺少 token");
+
+            // 消息密钥：WebSocket 消息签名用
+            String secretKey = "player_message_secret:" + player.getId();
+            String secret = stringRedisTemplate.opsForValue().get(secretKey);
+            if (StringUtils.isEmpty(secret)) {
+                secret = com.niuma.common.utils.CommonUtils.generatePassword(6);
+                stringRedisTemplate.opsForValue().set(secretKey, secret);
+            }
+
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("vendorPlayerId", player.getId());
+            data.put("nickname", player.getNickname());
+            data.put("token", token);
+            data.put("secret", secret);
+
+            out.put("code", 0);
+            out.put("msg", "ok");
+            out.put("data", data);
+            log.info("H5 session ok: username={} vendor={}", username, player.getId());
+            return out;
+        } catch (Exception ex) {
+            log.error("H5 session 失败", ex);
+            return fail(ex.getMessage());
+        }
+    }
+
     @GetMapping("/rooms")
     public Map<String, Object> rooms(@RequestParam(value = "gameType", required = false) Integer gameType) {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -190,6 +277,26 @@ public class H5LaunchController {
                     break;
                 case 1033:
                     items = zhejiangMahjongMapper.getPublicRooms();
+                    maxPlayerNums = 4;
+                    break;
+                case 1021: // 标准麻将（MahjongRoom 四人）
+                    items = mahjongMapper.getPublicRooms();
+                    maxPlayerNums = 4;
+                    break;
+                case 1023: // 百人牛牛（庄家制，服务端 _maxPlayerNums=0 表示不按座位限人）
+                    items = niu100Mapper.getPublicRooms();
+                    maxPlayerNums = 0;
+                    break;
+                case 1027: // 六安比鸡（BiJiRoom: GameRoom(..., 6)）
+                    items = biJiMapper.getPublicRooms();
+                    maxPlayerNums = 6;
+                    break;
+                case 1028: // 逮狗腿（LackeyRoom: GameRoom(..., 5)）
+                    items = lackeyMapper.getPublicRooms();
+                    maxPlayerNums = 5;
+                    break;
+                case 1030: // 掼蛋（GuanDanRoom: GameRoom(..., 4)）
+                    items = guanDanMapper.getPublicRooms();
                     maxPlayerNums = 4;
                     break;
                 default:

@@ -23,6 +23,7 @@ import com.niuma.admin.constant.NiuMaRedisKeys;
 import com.niuma.common.constant.Constants;
 import com.niuma.common.core.domain.model.LoginPlayer;
 import com.niuma.common.core.redis.RedisCache;
+import com.niuma.common.core.redis.RedisPrimitive;
 import com.niuma.common.utils.AesUtil;
 import com.niuma.common.utils.CommonUtils;
 import com.niuma.common.utils.StringUtils;
@@ -102,6 +103,9 @@ public class MerchantServiceImpl implements IMerchantService {
 
     @Autowired
     private RedisCache redisCache;
+
+    @Autowired
+    private RedisPrimitive redisPrimitive;
 
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
@@ -247,7 +251,7 @@ public class MerchantServiceImpl implements IMerchantService {
 
         String baseUrl = StringUtils.isNotEmpty(merchant.getLaunchBaseUrl())
                 ? merchant.getLaunchBaseUrl() : defaultLaunchBaseUrl;
-        String launchUrl = buildLaunchUrl(baseUrl, merchant.getLaunchParam(), userData, token, req.getString("gameCode"));
+        String launchUrl = buildLaunchUrl(baseUrl, merchant.getLaunchParam(), userData, token, req.getString("gameCode"), platformPlayerId);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("vendorPlayerId", vendorPlayer.getId());
@@ -301,8 +305,11 @@ public class MerchantServiceImpl implements IMerchantService {
 
         // 转出前：玩家不能在场馆内（否则会边玩边扣）
         if ("OUT".equals(type)) {
-            Object venue = redisCache.getCacheObject(NiuMaRedisKeys.PLAYER_CURRENT_VENUE + mp.getVendorPlayerId());
-            if (venue != null && StringUtils.isNotEmpty(String.valueOf(venue))) {
+            // 注意：该 key 由 RedisPrimitive 以纯字符串写入（见 GameServiceImpl），
+            // 这里必须用同样的方式读取；用 RedisCache（JSON 反序列化）会抛
+            // JSONException: input not end，导致所有 OUT 转账都失败。
+            String venue = redisPrimitive.get(NiuMaRedisKeys.PLAYER_CURRENT_VENUE + mp.getVendorPlayerId());
+            if (StringUtils.isNotEmpty(venue)) {
                 throw MerchantException.inGame();
             }
         }
@@ -458,7 +465,7 @@ public class MerchantServiceImpl implements IMerchantService {
         throw new IllegalStateException("generate player id failed");
     }
 
-    private String buildLaunchUrl(String baseUrl, String param, String userData, String token, String gameCode) {
+    private String buildLaunchUrl(String baseUrl, String param, String userData, String token, String gameCode, String platformPlayerId) {
         if (StringUtils.isEmpty(baseUrl)) {
             return "";
         }
@@ -472,6 +479,15 @@ public class MerchantServiceImpl implements IMerchantService {
         }
         if (StringUtils.isNotEmpty(gameCode)) {
             sb.append("&gameCode=").append(urlEncode(gameCode));
+        }
+        // H5 客户端（web-ui/src/views/h5-ddz）只识别 player / game / room 三个参数，
+        // 不认识 mode/userData。这里额外带上平台玩家ID与数字游戏类型，
+        // H5 打开即可预填玩家ID并从该游戏的房间列表进房；Unity 客户端忽略这两个参数不受影响。
+        if (StringUtils.isNotEmpty(platformPlayerId)) {
+            sb.append("&player=").append(urlEncode(platformPlayerId));
+        }
+        if (StringUtils.isNotEmpty(gameCode) && gameCode.matches("\\d{4}")) {
+            sb.append("&game=").append(urlEncode(gameCode));
         }
         return sb.toString();
     }

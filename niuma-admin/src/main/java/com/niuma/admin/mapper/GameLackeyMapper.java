@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.niuma.admin.dto.GameRoomDTO;
 import com.niuma.admin.dto.LackeyRoundDTO;
 import com.niuma.admin.dto.LackeyRoundPlayerDTO;
+import com.niuma.admin.dto.RoomItemDTO;
 import com.niuma.admin.entity.GameLackey;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.stereotype.Repository;
@@ -96,4 +97,7 @@ public interface GameLackeyMapper extends BaseMapper<GameLackey> {
                                @Param("endTime") String endTime,
                                @Param("offset") Integer offset,
                                @Param("pageSize") Integer pageSize);
+
+    /** 公开房间列表（H5 大厅房间列表） */
+    List<RoomItemDTO> getPublicRooms();
 }

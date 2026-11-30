@@ -2,6 +2,7 @@ package com.niuma.admin.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.niuma.admin.dto.GameRoomDTO;
+import com.niuma.admin.dto.RoomItemDTO;
 import com.niuma.admin.entity.GameMahjong;
 import com.niuma.admin.entity.MahjongRecord;
 import org.apache.ibatis.annotations.Param;
@@ -95,4 +96,7 @@ public interface GameMahjongMapper extends BaseMapper<GameMahjong> {
                                @Param("endTime") String endTime,
                                @Param("offset") Integer offset,
                                @Param("pageSize") Integer pageSize);
+
+    /** 公开房间列表（H5 大厅房间列表） */
+    List<RoomItemDTO> getPublicRooms();
 }
